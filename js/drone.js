@@ -21,7 +21,9 @@ const T_FACE_FORMED = 18.2;
 const FIREWORK_START = 7.0;
 const LOOP_AFTER = 40;
 const CAM_D = 2.3;             // camera distance (perspective strength)
-const MAX_PIXELS = 1100000;    // render resolution cap (keeps it smooth)
+// render resolution cap (keeps it smooth); phones/tablets get a lower one
+const IS_TOUCH = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+const MAX_PIXELS = IS_TOUCH ? 650000 : 1100000;
 
 const WARM = [1.0, 0.80, 0.70];
 const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]].map(r => r.map(v => v / 16));
@@ -190,9 +192,22 @@ function buildPortrait(photo, opts) {
   const W0 = photo.width, H0 = photo.height;
   const src = ctx2d(photo).getImageData(0, 0, W0, H0).data;
 
+  // --- graphic / text card? (mostly one flat light colour, e.g. "Sorry Subu") --
+  // Then drones go where the colour differs from that background, not where it is bright.
+  const med = [0, 1, 2].map(k => {
+    const v = [];
+    for (let i = 0; i < W0 * H0; i += 7) v.push(src[i * 4 + k] / 255);
+    return percentile(v, 50);
+  });
+  const distAt = i => Math.hypot(src[i * 4] / 255 - med[0], src[i * 4 + 1] / 255 - med[1], src[i * 4 + 2] / 255 - med[2]);
+  let near = 0, cnt = 0;
+  for (let i = 0; i < W0 * H0; i += 7) { cnt++; if (distAt(i) < 0.12) near++; }
+  const medLum = 0.299 * med[0] + 0.587 * med[1] + 0.114 * med[2];
+  const graphic = opts.mode === 'graphic' || (opts.mode !== 'photo' && near / cnt > 0.45 && medLum > 0.55);
+
   // --- find subject ---------------------------------------------------------
   let mask0 = null;
-  if (!opts.keepBg) {
+  if (!opts.keepBg && !graphic) {
     try {
       mask0 = backgroundMask(photo, W0, H0);
       let c = 0;
@@ -228,7 +243,9 @@ function buildPortrait(photo, opts) {
       const r = src[s * 4] / 255, g = src[s * 4 + 1] / 255, b = src[s * 4 + 2] / 255;
       rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
       lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (mask0) {
+      if (graphic) {
+        mask[i] = 1;
+      } else if (mask0) {
         mask[i] = mask0[s];
       } else { // no clean cut-out: soft oval so the photo edges don't show as a rectangle
         const dx = (x - w / 2) / (w / 2), dy = (y - h / 2) / (h / 2);
@@ -239,15 +256,22 @@ function buildPortrait(photo, opts) {
   const inMask = a => { const o = []; for (let i = 0; i < n; i++) if (mask[i]) o.push(a[i]); return o; };
 
   // --- tone: stretch + local contrast so eyes / hair strands pop -------------
-  const lv = inMask(lum), lo = percentile(lv, 2), hi = percentile(lv, 98);
   const tone = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const v = clamp01((lum[i] - lo) / Math.max(hi - lo, 1e-3));
-    tone[i] = opts.invert ? 1 - v : v;
+  let thr;
+  if (graphic) {
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) tone[y * w + x] = clamp01((distAt((y + y0) * W0 + x + x0) - 0.22) / 0.35);
+    thr = 0.3;
+  } else {
+    const lv = inMask(lum), lo = percentile(lv, 2), hi = percentile(lv, 98);
+    for (let i = 0; i < n; i++) {
+      const v = clamp01((lum[i] - lo) / Math.max(hi - lo, 1e-3));
+      tone[i] = opts.invert ? 1 - v : v;
+    }
+    const blur = gaussBlur(tone, w, h, Math.max(w, h) / 45);
+    for (let i = 0; i < n; i++) tone[i] = clamp01(tone[i] + 1.1 * (tone[i] - blur[i]));
+    thr = percentile(inMask(tone), opts.darkCut);
   }
-  const blur = gaussBlur(tone, w, h, Math.max(w, h) / 45);
-  for (let i = 0; i < n; i++) tone[i] = clamp01(tone[i] + 1.1 * (tone[i] - blur[i]));
-  const thr = percentile(inMask(tone), opts.darkCut);
 
   function keepFor(s, collect) {
     const dy = s * 0.8660254, nj = Math.floor(h / dy) + 1, ni = Math.floor(w / s) + 2;
@@ -304,9 +328,13 @@ function buildPortrait(photo, opts) {
     const rx = xs[i] / ax, ry = ys[i] / ay;
     pts[i * 3] = xs[i];
     pts[i * 3 + 1] = ys[i];
-    pts[i * 3 + 2] = -(0.11 * Math.sqrt(clamp01(1 - 0.55 * rx * rx - 0.35 * ry * ry)) + 0.035 * T[i]);
+    const bulge = graphic ? 0.05 : 0.11;
+    pts[i * 3 + 2] = -(bulge * Math.sqrt(clamp01(1 - 0.55 * rx * rx - 0.35 * ry * ry)) + 0.035 * T[i]);
     let c;
-    if (opts.color === 'photo') {
+    if (graphic) { // keep the picture's own colours, made bright enough to glow
+      const r = C[i * 3], g = C[i * 3 + 1], b = C[i * 3 + 2], m = Math.max(r, g, b, 0.35);
+      c = [0.8 * r / m + 0.2 * WARM[0], 0.8 * g / m + 0.2 * WARM[1], 0.8 * b / m + 0.2 * WARM[2]];
+    } else if (opts.color === 'photo') {
       const r = C[i * 3], g = C[i * 3 + 1], b = C[i * 3 + 2], m = Math.max(r, g, b, 0.35);
       c = [0.65 * r / m + 0.35 * WARM[0], 0.65 * g / m + 0.35 * WARM[1], 0.65 * b / m + 0.35 * WARM[2]];
     } else if (opts.color === 'white') {
@@ -315,7 +343,7 @@ function buildPortrait(photo, opts) {
       c = WARM;
     }
     col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
-    bri[i] = 0.45 + 0.55 * clamp01(T[i]);
+    bri[i] = graphic ? 0.75 + 0.25 * clamp01(T[i]) : 0.45 + 0.55 * clamp01(T[i]);
   }
   return { pts, col, bri, spacing: hiS * sc };
 }
@@ -413,9 +441,16 @@ class Fireworks {
   update(t, dt) {
     const r = this.rng;
     while (t >= this.nextT) {
-      const zone = r();
-      const fx = zone < 0.38 ? r.uniform(0.08, 0.30) : zone < 0.76 ? r.uniform(0.70, 0.92) : r.uniform(0.30, 0.70);
-      const fy = (fx > 0.30 && fx < 0.70) ? r.uniform(0.07, 0.20) : r.uniform(0.08, 0.42);
+      const A = this.avoid;
+      let fx = 0.5, fy = 0.1;
+      for (let tries = 0; tries < 14; tries++) {
+        const zone = r();
+        fx = zone < 0.38 ? r.uniform(0.08, 0.30) : zone < 0.76 ? r.uniform(0.70, 0.92) : r.uniform(0.30, 0.70);
+        fy = (fx > 0.30 && fx < 0.70) ? r.uniform(0.07, 0.20) : r.uniform(0.08, 0.42);
+        if (tries > 5) fy = r.uniform(0.03, 0.90); // small screens: look anywhere free
+        const px = fx * this.W, py = fy * this.H;
+        if (!A || px < A.x0 || px > A.x1 || py < A.y0 || py > A.y1) break;
+      }
       this.burst(fx * this.W, fy * this.H);
       this.nextT += t < T_FACE_FORMED ? r.uniform(0.7, 1.7) : r.uniform(0.9, 1.9);
     }
@@ -490,6 +525,10 @@ class Show {
       }
       this.faceBri[i] = bri[o];
     });
+    // size of the final picture (used to fit it to any screen)
+    let bx0 = Infinity, bx1 = -Infinity;
+    for (let i = 0; i < N; i++) { bx0 = Math.min(bx0, pts[i * 3]); bx1 = Math.max(bx1, pts[i * 3]); }
+    this.box = { x0: bx0, x1: bx1, y0: ymin, y1: ymax };
 
     const sph = [], sband = new Int32Array(N), az = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -520,7 +559,7 @@ class Show {
     for (let i = 0; i < N; i++) { fymin = Math.min(fymin, this.face[i * 3 + 1]); fymax = Math.max(fymax, this.face[i * 3 + 1]); }
     for (let i = 0; i < N; i++) {
       this.ground[i * 3] = rng.uniform(-0.5, 0.5);
-      this.ground[i * 3 + 1] = -0.80 + rng.uniform(0, 0.02);
+      this.ground[i * 3 + 1] = rng.uniform(0, 0.02); // + ground level, set in setSize()
       this.ground[i * 3 + 2] = rng.uniform(-0.25, 0.5);
       let dx = rng.normal(), dy = rng.normal(), dz = rng.normal();
       const len = Math.hypot(dx, dy, dz) || 1, mag = Math.cbrt(rng()) / len;
@@ -552,7 +591,19 @@ class Show {
   setSize(W, H) {
     this.W = W;
     this.H = H;
-    this.U = Math.min(W, H * 9 / 16); // world unit (screen width in portrait mode)
+    // world unit in pixels: the finished picture fills ~92% of the width or ~80% of the height
+    const b = this.box;
+    const bw = Math.max(b.x1 - b.x0, 0.75), bh = Math.max(b.y1 - b.y0, 0.75);
+    this.U = Math.min(W * 0.92 / bw, H * 0.80 / bh);
+    const U = this.U;
+    // launch pad just above the bottom of the screen, whatever its shape
+    const groundY = -(H * 0.97 - H * 0.47) / U;
+    if (this.groundJit === undefined) this.groundJit = this.ground.filter((_, i) => i % 3 === 1);
+    for (let i = 0; i < this.N; i++) this.ground[i * 3 + 1] = groundY + this.groundJit[i];
+    // keep fireworks out of the picture's area
+    const m = 0.1 * U;
+    this.fw.avoid = { x0: W * 0.5 + b.x0 * U - m, x1: W * 0.5 + b.x1 * U + m,
+                      y0: H * 0.47 - b.y1 * U - m, y1: H * 0.47 - b.y0 * U + m };
     const rad = Math.max(1, Math.round(this.U / 720 * 1.1));
     this.rad = rad;
     this.offs = [];
@@ -823,6 +874,7 @@ function readOpts() {
     darkCut: Math.max(0, Math.min(60, parseFloat($('dark').value) || 0)),
     invert: $('invert').checked,
     keepBg: $('keepbg').checked,
+    mode: params.get('mode') || 'auto', // auto | photo | graphic
     seed: parseInt(params.get('seed'), 10) || 7,
   };
 }
@@ -838,7 +890,7 @@ function loadImage(src) {
 
 async function getPhoto() {
   if (photoFile) return { img: await loadImage(URL.createObjectURL(photoFile)), name: photoFile.name };
-  const list = [params.get('photo'), 'photo.jpg', 'photo.jpeg', 'photo.png', 'photo.webp', 'samples/demo.png'].filter(Boolean);
+  const list = [params.get('photo'), 'sorry_subu_text.png', 'photo.jpg', 'photo.jpeg', 'photo.png', 'photo.webp', 'samples/demo.png'].filter(Boolean);
   for (const src of list) {
     try { return { img: await loadImage(src), name: src }; } catch (e) { /* try next */ }
   }
@@ -912,6 +964,7 @@ async function start() {
     }
   } catch (e) {
     console.error(e);
+    panel.classList.remove('hidden');
     status.textContent = location.protocol === 'file:'
       ? 'Open this page with a web server (VS Code: right-click index.html > "Open with Live Server").'
       : e.message;
@@ -1003,5 +1056,12 @@ window.addEventListener('mousemove', wake);
 window.addEventListener('touchstart', wake);
 wake();
 
-if (params.get('autostart') === '1') start();
+// browsers only allow sound after the first tap/click: start the music then
+const unlockMusic = () => { if (show && !audio && !paused) startMusic(); };
+window.addEventListener('pointerdown', unlockMusic);
+window.addEventListener('keydown', unlockMusic);
+
+// the show starts by itself; add ?panel=1 to the link to see the settings first
+if (params.get('panel') === '1') panel.classList.remove('hidden');
+else start();
 })();

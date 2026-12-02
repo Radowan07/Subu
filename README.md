@@ -17,25 +17,30 @@ There are two versions:
 1. Install the **Live Server** extension in VS Code.
 2. Open this folder in VS Code.
 3. Right-click `index.html` and choose **Open with Live Server**.
-4. Pick a photo (or drag one onto the page) and press **Start show**.
+4. The show starts by itself and fits any screen, phone or desktop.
+   To change the settings first (photo, caption, colours…), open the page with `?panel=1`.
+
+Pictures that are mostly one flat light colour, like the `sorry_subu_text.png` text card, are
+detected automatically: the drones then draw the letters and shapes in the picture's own colours.
 
 Opening `index.html` by double-clicking it does not work, because browsers block reading
 image pixels from `file://` pages. Use a server.
 
 ### Default photo and music
-- With no photo chosen, the page uses `photo.jpg` (or `.jpeg` / `.png` / `.webp`) from this folder,
-  and falls back to `samples/demo.png`.
+- With no photo chosen, the page uses `sorry_subu_text.png`, then `photo.jpg` (or `.jpeg` / `.png` / `.webp`)
+  from this folder, and falls back to `samples/demo.png`.
 - With no music chosen, it plays `music.mp3` from this folder if there is one.
 
 ### Controls
 `Space` pause · `R` restart · `F` fullscreen · `S` screenshot (PNG) · `Esc` settings.
-The buttons in the bottom-right corner do the same on phones.
+On phones, the two buttons in the bottom-right corner play the show again and go fullscreen.
+Music (if any) starts after the first tap, because browsers block sound until then.
 
 ### URL options
 Settings can go in the link, which is handy for sharing:
 
 ```
-index.html?text=AARZOO&color=photo&drones=8000&autostart=1
+index.html?text=AARZOO&color=photo&drones=8000
 ```
 
 | Option | Meaning |
@@ -48,7 +53,7 @@ index.html?text=AARZOO&color=photo&drones=8000&autostart=1
 | `keepbg=1` | Keep the whole photo instead of cutting out the subject |
 | `loop=1` | Restart automatically after 40 s |
 | `photo` / `music` | File names to load from the site |
-| `autostart=1` | Start without showing the settings panel (music may stay silent until you click, because browsers block autoplay) |
+| `panel=1` | Show the settings panel instead of starting straight away |
 | `t` | Start at this second, e.g. `t=14` |
 
 ### Publish with GitHub Pages
