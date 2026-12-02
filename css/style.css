@@ -13,6 +13,8 @@ html, body {
   width: 100vw;
   height: 100vh;
   display: block;
+  touch-action: none; /* finger drags make waves instead of scrolling */
+  cursor: crosshair;
 }
 
 .panel {

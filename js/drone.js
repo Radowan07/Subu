@@ -582,6 +582,11 @@ class Show {
     }
     this.P = new Float32Array(N * 3);
     this.fw = new Fireworks(makeRng(opts.seed + 1));
+    this.ptr = { x: 0, y: 0, active: false };
+    this.hs = 0;            // how strong the hover wave is right now (eases in/out)
+    this.ripples = [];
+    this.lastRip = 0;
+    this.lastWall = performance.now() / 1000;
     this.lutD = new Uint8Array(256);
     this.lutF = new Uint8Array(256);
     for (let v = 0; v < 256; v++) { this.lutD[v] = (v * 0.70) | 0; this.lutF[v] = (v * 0.90) | 0; }
@@ -623,6 +628,18 @@ class Show {
     Object.assign(this.fw, { W, H, U: this.U });
     this.fw.parts = [];
     this.makeBackground();
+  }
+
+  // cursor / finger moved (x, y in canvas pixels); tap = click or touch start
+  pointer(x, y, active, tap) {
+    const now = performance.now() / 1000, p = this.ptr;
+    const moved = Math.hypot(x - p.x, y - p.y);
+    p.x = x; p.y = y; p.active = active;
+    if (tap || (active && moved > 0.012 * this.U && now - this.lastRip > 0.07)) {
+      this.ripples.push({ x, y, t0: now, amp: tap ? 1.8 : Math.min(1, 0.3 + moved / (0.05 * this.U)) });
+      if (this.ripples.length > 14) this.ripples.shift();
+      this.lastRip = now;
+    }
   }
 
   reset() {
@@ -740,6 +757,25 @@ class Show {
     const { W, H, U, N, offs, trailD: D, trailF: F } = this;
     const r = this.rad, P = this.positions(t);
 
+    // cursor / touch waves (real time, so they also move while the show is paused)
+    const now = performance.now() / 1000, wdt = Math.min(0.1, now - this.lastWall);
+    this.lastWall = now;
+    this.hs += ((this.ptr.active ? 1 : 0) - this.hs) * Math.min(1, wdt * 4);
+    const hs = this.hs, pxp = this.ptr.x, pyp = this.ptr.y;
+    const hoverR = 0.2 * U, invR2 = 1 / (hoverR * hoverR), reach2 = (hoverR * 2.6) ** 2;
+    const kWave = 2 * Math.PI / (0.06 * U), hoverAmp = 0.022 * U;
+    const RIP_LIFE = 1.8, ripAmp = 0.03 * U, invRipW = 1 / (0.04 * U);
+    this.ripples = this.ripples.filter(q => now - q.t0 < RIP_LIFE);
+    const nr = this.ripples.length;
+    const rX = new Float32Array(nr), rY = new Float32Array(nr), rR = new Float32Array(nr), rA = new Float32Array(nr);
+    this.ripples.forEach((q, j) => {
+      const age = now - q.t0;
+      rX[j] = q.x; rY[j] = q.y;
+      rR[j] = 0.55 * U * age;
+      rA[j] = q.amp * Math.pow(1 - age / RIP_LIFE, 1.5);
+    });
+    const wave = hs > 0.01 || nr > 0;
+
     // camera sway once the portrait is forming
     const sway = sstep((t - T_FACE_START - 1.5) / 4.0);
     const yaw = 0.17 * Math.sin(0.55 * (t - T_FACE_START)) * sway + 0.05 * Math.sin(0.4 * t);
@@ -761,7 +797,30 @@ class Show {
       const y = py * cp - z * sp;
       z = py * sp + z * cp;
       const k = CAM_D / (CAM_D + z);
-      const ix = (W * 0.5 + x * k * U) | 0, iy = (H * 0.47 - y * k * U) | 0;
+      let sxf = W * 0.5 + x * k * U, syf = H * 0.47 - y * k * U, glow = 0;
+
+      // cursor / finger waves: drones are pushed in and out along the wave and glow on its crests
+      if (wave) {
+        let ddx = sxf - pxp, ddy = syf - pyp, d2 = ddx * ddx + ddy * ddy, push = 0;
+        if (hs > 0.01 && d2 < reach2) {
+          const d = Math.sqrt(d2) + 1e-3, g = Math.exp(-d2 * invR2), s = Math.sin(d * kWave - now * 7);
+          push = hs * hoverAmp * g * s;
+          glow += hs * g * (0.25 + 0.75 * s); // bright crests, darker troughs
+          sxf += ddx / d * push;
+          syf += ddy / d * push;
+        }
+        for (let j = 0; j < nr; j++) {
+          ddx = sxf - rX[j]; ddy = syf - rY[j];
+          const d = Math.sqrt(ddx * ddx + ddy * ddy) + 1e-3, q = (d - rR[j]) * invRipW;
+          if (q < -3 || q > 3) continue;
+          const g = Math.exp(-q * q) * rA[j];
+          push = ripAmp * g * Math.sin(q * 2.2);
+          glow += 0.8 * g;
+          sxf += ddx / d * push;
+          syf += ddy / d * push;
+        }
+      }
+      const ix = sxf | 0, iy = syf | 0;
       if (ix <= r || ix >= W - r - 1 || iy <= r || iy >= H - r - 1) continue;
 
       let cr = sc[i3] + (WARM[0] - sc[i3]) * ww, cg = sc[i3 + 1] + (WARM[1] - sc[i3 + 1]) * ww,
@@ -771,6 +830,11 @@ class Show {
       b *= 0.86 + 0.14 * Math.sin(t * 6 + ph[i] * 3);
       b *= 1 - 0.40 * clamp01((z + 0.4) / 0.8); // far = dimmer
       if (shimmer) { const q = (py - wy) / 0.09; b *= 1 + 0.32 * Math.exp(-q * q); }
+      if (glow !== 0) { // brighter and a little whiter on the wave
+        const wgt = clamp01(Math.min(0.5, glow * 0.35));
+        cr += (1 - cr) * wgt; cg += (1 - cg) * wgt; cb += (1 - cb) * wgt;
+        b *= 1 + Math.max(-0.6, Math.min(1.3, glow));
+      }
       const m = b * 255 * launchFade;
       stampMax(D, (iy * W + ix) * 3, Math.min(255, cr * m) | 0, Math.min(255, cg * m) | 0,
                Math.min(255, cb * m) | 0, offs);
@@ -1044,6 +1108,28 @@ toolbar.addEventListener('click', e => {
   else if (act === 'shot') screenshot();
   else if (act === 'settings') openPanel();
 });
+
+// cursor / touch waves
+function canvasXY(e) {
+  const b = canvas.getBoundingClientRect();
+  return [(e.clientX - b.left) * canvas.width / b.width, (e.clientY - b.top) * canvas.height / b.height];
+}
+canvas.addEventListener('pointermove', e => {
+  if (!show) return;
+  const [x, y] = canvasXY(e);
+  show.pointer(x, y, e.pointerType === 'mouse' || e.buttons > 0, false);
+});
+canvas.addEventListener('pointerdown', e => {
+  if (!show) return;
+  const [x, y] = canvasXY(e);
+  show.pointer(x, y, true, true);
+});
+const pointerGone = e => {
+  if (show && (e.type === 'pointerleave' || e.pointerType !== 'mouse')) show.ptr.active = false;
+};
+canvas.addEventListener('pointerup', pointerGone);
+canvas.addEventListener('pointercancel', pointerGone);
+canvas.addEventListener('pointerleave', pointerGone);
 
 // hide the toolbar when the mouse is still
 let idleTimer = 0;
