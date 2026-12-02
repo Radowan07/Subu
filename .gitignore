@@ -1,0 +1,15 @@
+# rendered output
+*.mp4
+screenshot_*.png
+drone_show_*.png
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# editors / OS
+.vscode/
+.DS_Store
+Thumbs.db

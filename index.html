@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drone Show</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="panel" class="panel">
+  <h1>Drone Show</h1>
+  <p class="sub">Turn a photo into a night-sky drone light show.</p>
+
+  <label>Photo
+    <input type="file" id="photo" accept="image/*">
+    <span class="hint" id="photoName">None chosen: uses photo.jpg from this folder, or the demo image. You can also drag a photo onto the page.</span>
+  </label>
+
+  <label>Caption under the portrait (optional)
+    <input type="text" id="text" maxlength="24" placeholder="e.g. AARZOO">
+  </label>
+
+  <div class="row">
+    <label>Colours
+      <select id="color">
+        <option value="warm">Warm</option>
+        <option value="photo">Photo colours</option>
+        <option value="white">White</option>
+      </select>
+    </label>
+    <label>Drones
+      <input type="number" id="drones" min="1000" max="15000" step="500" value="7000">
+    </label>
+  </div>
+
+  <label>Contrast (dark areas left empty): <b id="darkVal">16</b>%
+    <input type="range" id="dark" min="0" max="60" value="16">
+  </label>
+
+  <label>Music (optional)
+    <input type="file" id="music" accept="audio/*">
+    <span class="hint">None chosen: plays music.mp3 from this folder if there is one.</span>
+  </label>
+
+  <div class="row checks">
+    <label><input type="checkbox" id="invert"> Invert</label>
+    <label><input type="checkbox" id="keepbg"> Keep background</label>
+    <label><input type="checkbox" id="loop"> Loop</label>
+  </div>
+
+  <button id="start">&#9654; Start show</button>
+  <p id="status" class="status"></p>
+  <p class="keys">Space pause &middot; R restart &middot; F fullscreen &middot; S screenshot &middot; Esc settings</p>
+</div>
+
+<div id="toolbar" class="toolbar hidden">
+  <button data-act="pause" title="Pause (Space)">&#9199;</button>
+  <button data-act="restart" title="Restart (R)">&#8634;</button>
+  <button data-act="full" title="Fullscreen (F)">&#9974;</button>
+  <button data-act="shot" title="Screenshot (S)">&#128247;</button>
+  <button data-act="settings" title="Settings (Esc)">&#9881;</button>
+</div>
+
+<script src="js/drone.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+pygame-ce
+numpy
+pillow
+imageio-ffmpeg
